@@ -7,6 +7,7 @@ import (
 
 	"github.com/Rajneesh180/finance-backend/internal/domain"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 )
@@ -41,7 +42,10 @@ func (r *dashboardRepo) GetSummary(ctx context.Context, userID *uuid.UUID, dateF
 	}
 
 	whereClause := strings.Join(where, " AND ")
-	summary := &domain.DashboardSummary{}
+	summary := &domain.DashboardSummary{ByCategory: make([]domain.CategoryTotal, 0), Trend: make([]domain.TrendPoint, 0)}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil { return nil, err }
+	defer tx.Rollback(ctx)
 
 	totalsQuery := fmt.Sprintf(`
 		SELECT
@@ -51,7 +55,7 @@ func (r *dashboardRepo) GetSummary(ctx context.Context, userID *uuid.UUID, dateF
 		FROM financial_records WHERE %s`, whereClause)
 
 	var totalIncome, totalExpense decimal.Decimal
-	err := r.pool.QueryRow(ctx, totalsQuery, args...).Scan(&totalIncome, &totalExpense, &summary.RecordCount)
+	err = tx.QueryRow(ctx, totalsQuery, args...).Scan(&totalIncome, &totalExpense, &summary.RecordCount)
 	if err != nil {
 		return nil, fmt.Errorf("querying totals: %w", err)
 	}
@@ -62,9 +66,9 @@ func (r *dashboardRepo) GetSummary(ctx context.Context, userID *uuid.UUID, dateF
 	catQuery := fmt.Sprintf(`
 		SELECT category, SUM(amount), COUNT(*)
 		FROM financial_records WHERE %s
-		GROUP BY category ORDER BY SUM(amount) DESC`, whereClause)
+		GROUP BY category ORDER BY SUM(amount) DESC, category ASC`, whereClause)
 
-	catRows, err := r.pool.Query(ctx, catQuery, args...)
+	catRows, err := tx.Query(ctx, catQuery, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying categories: %w", err)
 	}
@@ -80,6 +84,9 @@ func (r *dashboardRepo) GetSummary(ctx context.Context, userID *uuid.UUID, dateF
 		summary.ByCategory = append(summary.ByCategory, ct)
 	}
 
+	if err := catRows.Err(); err != nil { return nil, err }
+	catRows.Close()
+
 	trendQuery := fmt.Sprintf(`
 		SELECT
 			TO_CHAR(date, 'YYYY-MM') AS period,
@@ -89,7 +96,7 @@ func (r *dashboardRepo) GetSummary(ctx context.Context, userID *uuid.UUID, dateF
 		GROUP BY TO_CHAR(date, 'YYYY-MM')
 		ORDER BY period`, whereClause)
 
-	trendRows, err := r.pool.Query(ctx, trendQuery, args...)
+	trendRows, err := tx.Query(ctx, trendQuery, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying trend: %w", err)
 	}
@@ -107,6 +114,9 @@ func (r *dashboardRepo) GetSummary(ctx context.Context, userID *uuid.UUID, dateF
 		summary.Trend = append(summary.Trend, tp)
 	}
 
+	if err := trendRows.Err(); err != nil { return nil, err }
+	trendRows.Close()
+	if err := tx.Commit(ctx); err != nil { return nil, err }
 	return summary, nil
 }
 
@@ -128,7 +138,7 @@ func (r *dashboardRepo) RecentActivity(ctx context.Context, userID *uuid.UUID, l
 	whereClause := strings.Join(where, " AND ")
 	query := fmt.Sprintf(
 		`SELECT id, user_id, amount, type, category, date, description, created_at
-		 FROM financial_records WHERE %s ORDER BY created_at DESC LIMIT $%d`,
+		 FROM financial_records WHERE %s ORDER BY created_at DESC, id DESC LIMIT $%d`,
 		whereClause, argIdx,
 	)
 	args = append(args, limit)
@@ -139,7 +149,7 @@ func (r *dashboardRepo) RecentActivity(ctx context.Context, userID *uuid.UUID, l
 	}
 	defer rows.Close()
 
-	var entries []domain.ActivityEntry
+	entries := make([]domain.ActivityEntry, 0)
 	for rows.Next() {
 		var e domain.ActivityEntry
 		var amount decimal.Decimal
@@ -149,5 +159,6 @@ func (r *dashboardRepo) RecentActivity(ctx context.Context, userID *uuid.UUID, l
 		e.Amount = amount
 		entries = append(entries, e)
 	}
+	if err := rows.Err(); err != nil { return nil, err }
 	return entries, nil
 }
