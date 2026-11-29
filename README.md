@@ -2,9 +2,9 @@
 
 Backend for a finance dashboard — handles users, financial records, and role-based access control.
 
-Built with Go, PostgreSQL, and chi router. Deployed on Railway.
+Built with Go, PostgreSQL, and chi router. Designed for container deployment.
 
-**Live API:** https://finance-backend-production-b3d0.up.railway.app
+**Previous Railway endpoint:** https://finance-backend-production-b3d0.up.railway.app (availability not guaranteed).
 
 ## What it does
 
@@ -66,7 +66,7 @@ Migrations run automatically on startup — no separate step needed.
 make test
 ```
 
-All tests use in-memory mock repos, no database required.
+Unit tests use mock repositories. CI also starts PostgreSQL 16 and runs integration tests. Use a disposable database with `TEST_DATABASE_URL` to run the integration tests locally. See [CI runs](../../actions).
 
 ## Config
 
@@ -147,9 +147,9 @@ Admins see aggregated data across all users.
 
 New accounts start as `viewer`.
 
-## Seed data
+## Administrator setup
 
-Migration 003 creates three test users (password: `password123`): `admin@zorvyn.com`, `analyst@zorvyn.com`, `viewer@zorvyn.com`. Also seeds a few sample records for the analyst.
+Migration 005 disables the original demo accounts and invalidates their known passwords. Register a fresh account, verify its identity, and have a trusted database operator assign its administrator role using its exact user ID. Never promote users through an unauthenticated endpoint. Existing JWTs are checked against the current account state on each protected request.
 
 ## Makefile
 
@@ -159,14 +159,22 @@ Migration 003 creates three test users (password: `password123`): `admin@zorvyn.
 
 Using `shopspring/decimal` instead of `float64` for money. Floats accumulate rounding errors on aggregation and that's a non-starter for anything financial. Amounts go in as `NUMERIC(15,2)` in Postgres and come out as strings in JSON so nothing gets silently truncated.
 
-JWT is HS256 with a configurable expiry (default 15 min). No refresh tokens — would need a token store and revocation logic that felt out of scope. If I were extending this I'd add refresh rotation, but for now a short-lived access token is enough.
+JWT validation requires HS256, expiry and consistent subject claims. Protected requests reload the current account role and active state. Refresh tokens and individual token revocation are not implemented.
 
-Soft deletes on everything. Records and users get a `deleted_at` timestamp instead of being removed. Slightly annoying because every query needs a `WHERE deleted_at IS NULL`, but you keep full audit history and don't break foreign keys. There's a partial index to keep it fast.
+Soft deletes on everything. Records and users get a `deleted_at` timestamp instead of being removed. Slightly annoying because every query needs a `WHERE deleted_at IS NULL`, but you retain deleted records (not a complete audit trail) and don't break foreign keys. There's a partial index to keep it fast.
 
 Three roles: viewer, analyst, admin. Simple additive model — viewer can read, analyst can write, admin can do everything including manage users. No fine-grained permissions. Works for this scope.
 
-Rate limiting is in-memory per IP (token bucket in a `sync.Map`). Resets on restart, doesn't work across instances. Redis would be the real answer for horizontal scaling, but adding an external dependency for a single-instance demo didn't feel worth it.
+Rate limiting uses a bounded in-memory token bucket keyed by the direct peer address. Untrusted forwarded headers are ignored. Behind a shared reverse proxy, clients may share a bucket; multi-instance deployments need a trusted proxy configuration and distributed rate limiting.
 
 Raw SQL via pgx, no ORM. Mostly because the record listing query builds filters dynamically and I wanted full control over the SQL. Means more boilerplate for simple CRUD but fewer surprises.
 
 UUIDs as primary keys to avoid enumeration. Slightly larger indexes but the dataset is small enough that it doesn't matter.
+
+## Operational checks
+
+- `GET /health`: liveness.
+- `GET /ready`: bounded database connectivity check.
+- Startup migrations are serialized using a PostgreSQL transaction advisory lock.
+- Dashboard totals, categories and trends use one repeatable-read snapshot.
+- Amounts must be positive decimal strings with at most 13 integer digits and two fractional digits.
