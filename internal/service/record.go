@@ -30,39 +30,7 @@ func NewRecordService(repo repository.RecordRepository, dash repository.Dashboar
 	return &RecordService{repo: repo, dashboard: dash}
 }
 
-var amountPattern = regexp.MustCompile(`^[0-9]{1,13}(\.[0-9]{1,2})?package service
-
-import (
-	"context"
-	"errors"
-	"fmt"
-	"regexp"
-	"time"
-
-	"github.com/Rajneesh180/finance-backend/internal/domain"
-	"github.com/Rajneesh180/finance-backend/internal/repository"
-	"github.com/google/uuid"
-	"github.com/shopspring/decimal"
-)
-
-var (
-	ErrRecordNotFound    = errors.New("record not found")
-	ErrNotOwner          = errors.New("not the record owner")
-	ErrInvalidAmount     = errors.New("invalid amount")
-	ErrInvalidDate       = errors.New("invalid date format, use YYYY-MM-DD")
-	ErrInvalidRecordType = errors.New("invalid record type")
-)
-
-type RecordService struct {
-	repo      repository.RecordRepository
-	dashboard repository.DashboardRepository
-}
-
-func NewRecordService(repo repository.RecordRepository, dash repository.DashboardRepository) *RecordService {
-	return &RecordService{repo: repo, dashboard: dash}
-}
-
-)
+var amountPattern = regexp.MustCompile(`^[0-9]{1,13}(\.[0-9]{1,2})?$`)
 
 func parseAmount(value string) (decimal.Decimal, error) {
 	if !amountPattern.MatchString(value) {
