@@ -2,7 +2,7 @@ package middleware
 
 import (
 	"net/http"
-	"strings"
+	"net"
 	"sync"
 	"time"
 
@@ -41,6 +41,7 @@ func (rl *RateLimiter) allow(ip string) bool {
 	now := time.Now()
 
 	if !exists {
+		if len(rl.visitors) >= 10000 { return false }
 		rl.visitors[ip] = &visitor{tokens: rl.burst - 1, lastSeen: now}
 		return true
 	}
@@ -76,11 +77,8 @@ func (rl *RateLimiter) cleanup() {
 
 func (rl *RateLimiter) Limit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := r.RemoteAddr
-		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-			ip, _, _ = strings.Cut(fwd, ",")
-			ip = strings.TrimSpace(ip)
-		}
+		ip, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil { ip = r.RemoteAddr }
 
 		if !rl.allow(ip) {
 			w.Header().Set("Retry-After", "1")
