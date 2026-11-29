@@ -14,12 +14,13 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Simple migration runner — reads .sql files from the embedded FS and applies
-// them in order. Tracks applied versions in a schema_migrations table.
-// Not production-grade (no locking, no down migrations at runtime) but good
-// enough for a single-instance deploy.
+// RunMigrations serializes schema changes within a single transaction.
 func RunMigrations(ctx context.Context, pool *pgxpool.Pool) error {
-	_, err := pool.Exec(ctx, `
+	tx, err := pool.Begin(ctx)
+	if err != nil { return err }
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(671884021)`); err != nil { return fmt.Errorf("locking migrations: %w", err) }
+	_, err = tx.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version TEXT PRIMARY KEY,
 			applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -46,7 +47,7 @@ func RunMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		version := strings.TrimSuffix(name, ".up.sql")
 
 		var exists bool
-		err := pool.QueryRow(ctx,
+		err := tx.QueryRow(ctx,
 			"SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = $1)", version,
 		).Scan(&exists)
 		if err != nil {
@@ -61,11 +62,6 @@ func RunMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 			return fmt.Errorf("reading migration %s: %w", name, err)
 		}
 
-		tx, err := pool.Begin(ctx)
-		if err != nil {
-			return fmt.Errorf("begin tx for %s: %w", version, err)
-		}
-
 		if _, err := tx.Exec(ctx, string(sql)); err != nil {
 			tx.Rollback(ctx)
 			return fmt.Errorf("applying migration %s: %w", version, err)
@@ -76,12 +72,9 @@ func RunMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 			return fmt.Errorf("recording migration %s: %w", version, err)
 		}
 
-		if err := tx.Commit(ctx); err != nil {
-			return fmt.Errorf("commit migration %s: %w", version, err)
-		}
 
 		slog.Info("applied migration", "version", version)
 	}
 
-	return nil
+	return tx.Commit(ctx)
 }
