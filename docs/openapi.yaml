@@ -53,7 +53,7 @@ components:
           format: uuid
         amount:
           type: string
-          description: Decimal amount as string to avoid floating point issues
+          description: Positive decimal amount as a string, with at most 13 integer digits and two fractional digits
         type:
           type: string
           enum: [income, expense]
@@ -170,6 +170,16 @@ components:
               type: string
 
 paths:
+  /ready:
+    get:
+      summary: Database readiness check
+      tags: [Health]
+      responses:
+        "200":
+          description: Database connection available
+        "503":
+          description: Database connection unavailable
+
   /health:
     get:
       summary: Health check
