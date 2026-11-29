@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/Rajneesh180/finance-backend/internal/domain"
@@ -29,12 +30,28 @@ func NewRecordService(repo repository.RecordRepository, dash repository.Dashboar
 	return &RecordService{repo: repo, dashboard: dash}
 }
 
+var amountPattern = regexp.MustCompile(`^[0-9]{1,13}(\.[0-9]{1,2})?$`)
+
+func parseAmount(value string) (decimal.Decimal, error) {
+	if !amountPattern.MatchString(value) {
+		return decimal.Zero, ErrInvalidAmount
+	}
+	amount, err := decimal.NewFromString(value)
+	if err != nil || !amount.IsPositive() {
+		return decimal.Zero, ErrInvalidAmount
+	}
+	return amount, nil
+}
+
 func (s *RecordService) Create(ctx context.Context, userID uuid.UUID, req domain.CreateRecordRequest) (*domain.FinancialRecord, error) {
-	amount, err := decimal.NewFromString(req.Amount)
+	amount, err := parseAmount(req.Amount)
 	if err != nil || !amount.IsPositive() {
 		return nil, ErrInvalidAmount
 	}
 
+	if !domain.RecordType(req.Type).IsValid() {
+		return nil, ErrInvalidRecordType
+	}
 	date, err := time.Parse("2006-01-02", req.Date)
 	if err != nil {
 		return nil, ErrInvalidDate
@@ -82,7 +99,7 @@ func (s *RecordService) Update(ctx context.Context, id, userID uuid.UUID, isAdmi
 	}
 
 	if req.Amount != nil {
-		amount, err := decimal.NewFromString(*req.Amount)
+		amount, err := parseAmount(*req.Amount)
 		if err != nil || !amount.IsPositive() {
 			return nil, ErrInvalidAmount
 		}

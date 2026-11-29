@@ -150,8 +150,8 @@ func (r *recordRepo) List(ctx context.Context, userID *uuid.UUID, filter domain.
 
 	dataQuery := fmt.Sprintf(
 		`SELECT id, user_id, amount, type, category, date, description, created_at, updated_at
-		 FROM financial_records WHERE %s ORDER BY %s %s LIMIT $%d OFFSET $%d`,
-		whereClause, sortCol, sortDir, argIdx, argIdx+1,
+		 FROM financial_records WHERE %s ORDER BY %s %s, id %s LIMIT $%d OFFSET $%d`,
+		whereClause, sortCol, sortDir, sortDir, argIdx, argIdx+1,
 	)
 	args = append(args, perPage, offset)
 
@@ -161,7 +161,7 @@ func (r *recordRepo) List(ctx context.Context, userID *uuid.UUID, filter domain.
 	}
 	defer rows.Close()
 
-	var records []domain.FinancialRecord
+	records := make([]domain.FinancialRecord, 0)
 	for rows.Next() {
 		var rec domain.FinancialRecord
 		var amount decimal.Decimal
@@ -170,6 +170,9 @@ func (r *recordRepo) List(ctx context.Context, userID *uuid.UUID, filter domain.
 		}
 		rec.Amount = amount
 		records = append(records, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("iterating records: %w", err)
 	}
 	return records, total, nil
 }

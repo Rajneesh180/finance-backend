@@ -105,14 +105,14 @@ func (r *userRepo) List(ctx context.Context, page, perPage int) ([]domain.User, 
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, email, name, role, is_active, created_at, updated_at
 		 FROM users WHERE deleted_at IS NULL
-		 ORDER BY created_at DESC LIMIT $1 OFFSET $2`, perPage, offset,
+		 ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2`, perPage, offset,
 	)
 	if err != nil {
 		return nil, 0, fmt.Errorf("listing users: %w", err)
 	}
 	defer rows.Close()
 
-	var users []domain.User
+	users := make([]domain.User, 0)
 	for rows.Next() {
 		var u domain.User
 		if err := rows.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.IsActive, &u.CreatedAt, &u.UpdatedAt); err != nil {
@@ -120,5 +120,6 @@ func (r *userRepo) List(ctx context.Context, page, perPage int) ([]domain.User, 
 		}
 		users = append(users, u)
 	}
+	if err := rows.Err(); err != nil { return nil, 0, err }
 	return users, total, nil
 }
